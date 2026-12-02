@@ -3,7 +3,7 @@
    Edit the ANSWERS below to change what it says. Anything unknown points patients to a call/booking. */
 (function () {
   const BASE = document.documentElement.getAttribute('data-root') || '';
-  const waHref = text => 'https://wa.me/' + (window.SHE_WA || '919025603429') + '?text=' + encodeURIComponent(text);
+  const waHref = text => 'https://api.whatsapp.com/send?phone=' + (window.SHE_WA || '919025603429') + '&text=' + encodeURIComponent(text);
   const HOURS = '9 AM – 1 PM and 5 PM – 9 PM';
   const callHref = () => (typeof CLINIC_PHONE !== 'undefined' && CLINIC_PHONE)
     ? 'tel:' + CLINIC_PHONE.replace(/[^+\d]/g, '') : '#contact';
@@ -150,7 +150,7 @@
       '</button>' +
     '<div class="chat-tip" role="status" hidden><span>New here? Ask us anything 🌸</span><button type="button" aria-label="Dismiss">×</button></div>' +
     '<section class="chat-panel" id="chatPanel" role="dialog" aria-label="Chat with SHEroots" hidden>' +
-      '<header><img src="' + BASE + 'images/logo-right.webp" alt="" width="40" height="40"><div><strong>SHEroots Assistant</strong><small>Instant answers · We\'re here to help</small></div>' +
+      '<header><img src="' + BASE + 'images/logo-right-200.webp" alt="" width="40" height="40"><div><strong>SHEroots Assistant</strong><small>Instant answers · We\'re here to help</small></div>' +
       '<button type="button" class="chat-close" aria-label="Close chat">×</button></header>' +
       '<div class="chat-log" aria-live="polite"></div>' +
       '<div class="chat-chips"></div>' +
@@ -167,6 +167,31 @@
   const input = form.q;
   const tip = root.querySelector('.chat-tip');
   let started = false;
+  input.setAttribute('enterkeyhint', 'send');
+
+  // Phone keyboards: number pad for the phone step, @ keyboard for email, capitals for the name.
+  // Every step sets its own placeholder, so following the placeholder covers all of them.
+  const KB = { phone: ['tel', 'tel-national', 'off'], email: ['email', 'email', 'off'], name: ['text', 'name', 'words'] };
+  const setKeyboard = () => {
+    const k = KB[flow && flow.step] || ['text', 'off', 'sentences'];
+    input.inputMode = k[0]; input.autocomplete = k[1]; input.setAttribute('autocapitalize', k[2]);
+    input.spellcheck = !(flow && KB[flow.step]);
+  };
+  new MutationObserver(setKeyboard).observe(input, { attributes: true, attributeFilter: ['placeholder'] });
+
+  // Full-screen chat on phones: follow the visible area so the keyboard never covers the input
+  // (iOS Safari and Android Chrome both shrink only the visual viewport when the keyboard opens)
+  const vv = window.visualViewport;
+  const phoneChat = () => matchMedia('(max-width: 820px)').matches;
+  const fit = () => {
+    if (!vv || panel.hidden || !phoneChat()) { panel.style.height = panel.style.transform = panel.style.paddingBottom = ''; return; }
+    panel.style.height = vv.height + 'px';
+    panel.style.transform = vv.offsetTop ? 'translateY(' + vv.offsetTop + 'px)' : '';
+    // keyboard open: the home-bar gap is not needed
+    panel.style.paddingBottom = vv.height < innerHeight - 120 ? '0px' : '';
+    log.scrollTop = log.scrollHeight;
+  };
+  if (vv) { vv.addEventListener('resize', fit); vv.addEventListener('scroll', fit); }
 
   function scroll() { log.scrollTop = log.scrollHeight; }
   function say(who, text, actions) {
@@ -226,7 +251,33 @@
   const WD = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'], MON = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
   const WDF = ['sunday', 'monday', 'tuesday', 'wednesday', 'thursday', 'friday', 'saturday'];
   const MONF = ['jan', 'feb', 'mar', 'apr', 'may', 'jun', 'jul', 'aug', 'sep', 'oct', 'nov', 'dec'];
-  const CONCERNS = ['Pain relief', "Women's health", 'Pregnancy / postnatal', 'Sports injury', 'Not sure yet'];
+  // Same treatment names as the booking form, so the clinic sees one consistent list. [name, words people type for it]
+  const CONCERN_GROUPS = [
+    ['Pain & joints', [
+      ['Neck Pain & Cervical Spondylosis', ['neck', 'cervical', 'spondylosis']],
+      ['Shoulder Pain & Frozen Shoulder', ['shoulder', 'frozen']],
+      ['Back Pain & Sciatica', ['back', 'sciatica', 'spine', 'disc', 'lumbar', 'hip']],
+      ['Knee Pain & Joint Degeneration', ['knee', 'osteoarthritis', 'degeneration']],
+      ['Joint Pain', ['joint', 'arthritis']],
+      ['Wrist Pain & Carpal Tunnel', ['wrist', 'carpal', 'hand', 'finger']],
+      ['Tennis Elbow', ['elbow']],
+      ['Posture Correction', ['posture', 'hunch', 'slouch']]]],
+    ['Sports & recovery', [
+      ['Sports Injuries', ['sport', 'injury', 'injured', 'ligament', 'acl', 'muscle', 'strain']],
+      ['Ankle Sprain', ['ankle', 'sprain', 'foot', 'heel']],
+      ['Dry Needling Therapy', ['needling', 'needle', 'trigger point']],
+      ['Cardiac Rehabilitation', ['cardiac', 'heart', 'bypass', 'stent']],
+      ['Weight Loss', ['weight', 'obese', 'obesity', 'fat']]]],
+    ["Women's health", [
+      ['Pregnancy (Antenatal) Care', ['pregnan', 'antenatal', 'expecting']],
+      ['Postnatal Care', ['postnatal', 'after delivery', 'post delivery', 'c-section', 'caesarean', 'after baby']],
+      ['Pelvic Floor Rehabilitation', ['pelvic', 'pelvis']],
+      ['Urinary Incontinence Treatment', ['incontinence', 'urine', 'urinary', 'leak', 'bladder']],
+      ['PCOS / PCOD Physiotherapy', ['pcos', 'pcod', 'period', 'menstru', 'hormon']],
+      ['Diastasis Recti Correction', ['diastasis', 'recti', 'tummy gap', 'belly gap', 'abdominal']]]]
+  ];
+  const ALL_CONCERNS = CONCERN_GROUPS.flatMap(g => g[1]);
+  const matchConcern = s => { s = s.toLowerCase(); const hit = ALL_CONCERNS.find(([, kw]) => kw.some(k => s.includes(k))); return hit ? hit[0] : null; };
   const SLOTS = [[9, 0], [10, 0], [11, 0], [12, 0], [17, 0], [18, 0], [19, 0], [20, 0]];
   const pad = n => String(n).padStart(2, '0');
   const today0 = () => { const n = new Date(); return new Date(n.getFullYear(), n.getMonth(), n.getDate()); };
@@ -304,7 +355,13 @@
   }
   function askConcern() {
     flow.step = 'concern'; input.placeholder = 'Or type what is bothering you…';
-    flowChips(CONCERNS.map(c => ({ label: c, fn: () => setConcern(c) })));
+    flowChips(CONCERN_GROUPS.map(([g, list]) => ({ label: g, fn: () => askConcernIn(g, list) }))
+      .concat([{ label: 'Not sure yet', fn: () => setConcern('Not sure yet') }]));
+  }
+  function askConcernIn(group, list) {
+    botSays(group + ': which one is closest?', () => flowChips(list.map(([c]) => ({ label: c, fn: () => setConcern(c) }))
+      .concat([{ label: 'Something else', fn: () => botSays('No problem, just type it in a few words.', () => flowChips([{ label: 'Back to the list', fn: askConcern }])) },
+               { label: '← Back', fn: askConcern }])));
   }
   function setConcern(c) { flow.d.concern = c; botSays('Got it: ' + c + '.\nWhich day suits you?', askDate); }
   function askDate() {
@@ -397,9 +454,12 @@
         }
         const acts = el('div', 'msg-actions');
         [['Send on WhatsApp', waHref('Hi SHEroots, I would like to book an appointment.\n' + lines.split('\n').slice(2).join('\n')), true, true], ['Send with Gmail', gmail, false, true], ['Use my mail app (Outlook etc.)', lastMailto, false, false], ['Call ' + (typeof CLINIC_PHONE !== 'undefined' ? CLINIC_PHONE : ''), callHref(), false, false]].forEach(([t, h, pr, nw]) => { const l = el('a', 'act' + (pr ? ' primary' : ''), t); l.href = h; if (nw) { l.target = '_blank'; l.rel = 'noopener'; } acts.appendChild(l); });
-        const c = card('Booking request not sent', '', 'We could not send this automatically. Please send it on WhatsApp, by email, or call us, and we\'ll confirm your time.', false);
+        const viaWa = code === 503 && j.error === 'unavailable';   // clinic emails are not set up on the server: finish on WhatsApp
+        const c = viaWa ? card('One last step', '', 'Please send your request on WhatsApp. It reaches us only after you press send there, and we then reply to confirm your time.', false)
+          : card('Booking request not sent', '', 'We could not send this automatically. Please send it on WhatsApp, by email, or call us, and we\'ll confirm your time.', false);
         c.appendChild(acts);
-        say('bot', 'Sorry, ' + first + ', something went wrong sending your request. 🙏 Your details are below, so you can send them in one tap or call us.');
+        say('bot', viaWa ? 'Almost done, ' + first + '! Tap "Send on WhatsApp" below. Your details are already typed in. 🌸'
+          : 'Sorry, ' + first + ', something went wrong sending your request. 🙏 Your details are below, so you can send them in one tap or call us.');
         log.appendChild(c); finish();
       });
   }
@@ -407,7 +467,7 @@
     const s = text.trim();
     if (/^(cancel|stop|quit|exit|never ?mind)\b/i.test(s)) return cancelFlow();
     const step = flow.step;
-    if (step === 'concern') return setConcern(s.length > 60 ? s.slice(0, 60) : s);
+    if (step === 'concern') return setConcern(matchConcern(s) || (s.length > 60 ? s.slice(0, 60) : s));
     if (step === 'date') {
       const d = parseDate(s);
       if (!d) return botSays('Sorry, I could not read that date. Please tap a day below, or type it like "20 Nov" or "Monday".', askDate);
@@ -452,9 +512,13 @@
       say('bot', "Hi, I'm the SHEroots assistant 👋 Whether it's your first physio visit or you just have a quick question, I can help right away.", []);
       setChips(START);
     }
-    setTimeout(() => input.focus(), 50);
+    fit();
+    // Mouse/keyboard: straight into the text box. Touch: focus the panel instead, so the keyboard
+    // does not pop up over the quick-reply chips before the visitor has read anything.
+    const fine = matchMedia('(hover: hover) and (pointer: fine)').matches;
+    setTimeout(() => (fine ? input : root.querySelector('.chat-close')).focus({ preventScroll: true }), 50);
   }
-  function close() { panel.hidden = true; root.classList.remove('open'); launch.setAttribute('aria-expanded', 'false'); launch.focus(); }
+  function close() { panel.hidden = true; root.classList.remove('open'); fit(); launch.setAttribute('aria-expanded', 'false'); launch.focus({ preventScroll: true }); }
 
   launch.addEventListener('click', () => (panel.hidden ? open() : close()));
   root.querySelector('.chat-close').addEventListener('click', close);

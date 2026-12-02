@@ -29,6 +29,8 @@ const setMenu = open => {
 };
 burger.addEventListener('click', () => setMenu(!menu.classList.contains('open')));
 menu.addEventListener('click', e => { if (e.target.closest('a')) setMenu(false); });
+// Phones: a tap anywhere outside the open menu closes it
+document.addEventListener('click', e => { if (menu.classList.contains('open') && !menu.contains(e.target) && !burger.contains(e.target)) setMenu(false); });
 document.addEventListener('keydown', e => { if (e.key === 'Escape') setMenu(false); });
 
 // Logo / "Home" links: the hero (#top) is position:sticky, so the browser thinks it is
@@ -53,7 +55,7 @@ document.addEventListener('click', e => {
 const CLINIC_EMAIL = 'sherootsphysio@gmail.com';
 // Clinic WhatsApp (country code + number, digits only). Used by the form and the chat bot.
 window.SHE_WA = '919025603429';
-window.waLink = text => 'https://wa.me/' + window.SHE_WA + '?text=' + encodeURIComponent(text);
+window.waLink = text => 'https://api.whatsapp.com/send?phone=' + window.SHE_WA + '&text=' + encodeURIComponent(text);
 const form = document.getElementById('bookForm');
 const note = document.getElementById('formNote');
 // Phone field: digits only, never more than 10 (also cleans pasted text such as "+91 98765-43210")
@@ -66,17 +68,16 @@ if (phoneInput) phoneInput.addEventListener('input', () => {
 });
 if (form) form.addEventListener('submit', e => {
   e.preventDefault();
-  let ok = true;
-  form.querySelectorAll('[required]').forEach(f => {
-    const bad = !f.value.trim();
-    f.classList.toggle('invalid', bad);
-    if (bad) ok = false;
-  });
-  const ph = form.querySelector('[name="phone"]');
-  if (ph && ph.value.length !== 10) { ph.classList.add('invalid'); ph.focus(); note.textContent = 'Please enter a 10-digit phone number.'; return; }
-  if (!ok) { note.textContent = 'Please fill in your name, phone number, email, date and time.'; return; }
-  const em = form.querySelector('[name="email"]');
-  if (em && !/^[^@\s]+@[^@\s]+\.[a-z]{2,}$/i.test(em.value.trim())) { em.classList.add('invalid'); em.focus(); note.textContent = 'Please check your email address. Your confirmation is sent there.'; return; }
+  // Mark every problem, then report and focus the first one in the order the fields appear
+  const ph = form.querySelector('[name="phone"]'), em = form.querySelector('[name="email"]');
+  const problem = f => {
+    if (!f.value.trim()) return 'Please fill in your name, phone number, email, date and time.';
+    if (f === ph && ph.value.length !== 10) return 'Please enter a 10-digit phone number.';
+    if (f === em && !/^[^@\s]+@[^@\s]+\.[a-z]{2,}$/i.test(em.value.trim())) return 'Please check your email address. Your confirmation is sent there.';
+    return '';
+  };
+  const bad = [...form.querySelectorAll('[required]')].filter(f => { const m = problem(f); f.classList.toggle('invalid', !!m); return m; });
+  if (bad.length) { bad[0].focus(); note.textContent = problem(bad[0]); return; }
   const d = Object.fromEntries(new FormData(form));
   const fmtDate = v => { const x = new Date(v + 'T00:00'); return isNaN(x) ? v : x.toLocaleDateString('en-IN', { weekday: 'short', day: 'numeric', month: 'short', year: 'numeric' }); };
   const fmtTime = v => { const [h, m] = v.split(':').map(Number); return (h % 12 || 12) + ':' + String(m).padStart(2, '0') + (h >= 12 ? ' PM' : ' AM'); };
@@ -127,6 +128,20 @@ if (form) form.addEventListener('submit', e => {
         return;
       }
       if (code === 422) { note.textContent = j.error === 'email' ? 'Please enter a valid email address. Your confirmation is sent there.' : 'Please check your details and try again.'; return; }
+      if (code === 503 && j.error === 'unavailable') {   // clinic emails are not set up on the server: finish the request on WhatsApp
+        const mk = (tag, cls, txt) => { const x = document.createElement(tag); if (cls) x.className = cls; if (txt) x.textContent = txt; return x; };
+        const card = mk('div', 'bk-done'), top = mk('div', 'bk-done-top'), acts = mk('div', 'bk-done-acts');
+        top.append(mk('strong', '', 'One last step, ' + first));
+        const w = mk('a', 'wa-btn bk-done-wa', 'Send my request on WhatsApp'); w.target = '_blank'; w.rel = 'noopener';
+        w.href = waLink(['Hi SHEroots, I would like to book an appointment.'].concat(lines, d.email ? ['Email: ' + d.email] : []).join('\n'));
+        const g = mk('a', '', 'Send by email instead'); g.href = mailto;
+        const cl = mk('a', '', 'Or call 99406 62500'); cl.href = 'tel:+919940662500';
+        acts.append(w, g, cl);
+        card.append(top, mk('p', 'bk-done-when', d.service + ' · ' + fmtDate(d.date) + ', ' + fmtTime(d.time)), acts,
+          mk('p', 'bk-done-tip', 'WhatsApp opens with your details already typed. Your request reaches us only after you press send there. We then reply to confirm your time.'));
+        note.classList.add('ok'); note.replaceChildren(card);
+        return;
+      }
       note.innerHTML = 'Sorry, we could not send this automatically. <a href="' + gmail + '" target="_blank" rel="noopener">Send it with Gmail</a>, <a href="' + mailto + '">use your mail app</a>, or call 99406 62500.';
       const wa = document.createElement('a'); wa.className = 'wa-btn'; wa.target = '_blank'; wa.rel = 'noopener'; wa.textContent = 'Send on WhatsApp';
       wa.href = waLink(['Hi SHEroots, I would like to book an appointment.'].concat(lines).join('\n'));
@@ -187,11 +202,6 @@ const TRUST = {
 };
 // Text: 'Bachelor of Physiotherapy'   Logo: { name: 'Club name', logo: 'images/trust/club.webp' }
 
-const TRUST_SAMPLE = {   // shown only at ?preview
-  credentials: ['Sample credential one', 'Sample credential two'],
-  clubs:       ['Sample sports club'],
-  others:      ['Sample association']
-};
 const TRUST_GROUPS = [
   { key: 'credentials', title: 'Credentials',                icon: 'M12 2l8 3v6c0 5-3.4 9.4-8 11-4.6-1.6-8-6-8-11V5l8-3zm-1.2 13.6l5.6-5.6-1.4-1.4-4.2 4.2-2-2-1.4 1.4 3.4 3.4z' },
   { key: 'clubs',       title: 'Sporting clubs',             icon: 'M7 3h10v2h3v3a4 4 0 01-4 4h-.3A5 5 0 0113 15.9V18h3v3H8v-3h3v-2.1A5 5 0 018.3 12H8a4 4 0 01-4-4V5h3V3zm-1 4v1a2 2 0 002 2V7H6zm12 0h-2v3a2 2 0 002-2V7z' },
@@ -200,8 +210,6 @@ const TRUST_GROUPS = [
 
 (function renderTrust() {
   const sections = document.querySelectorAll('.trust');
-  const preview = new URLSearchParams(location.search).has('preview');
-  const data = preview ? TRUST_SAMPLE : TRUST;
   const ns = 'http://www.w3.org/2000/svg';
   const icon = d => {
     const s = document.createElementNS(ns, 'svg');
@@ -216,7 +224,7 @@ const TRUST_GROUPS = [
     let shown = 0;
 
     TRUST_GROUPS.forEach(g => {
-      const items = data[g.key] || [];
+      const items = TRUST[g.key] || [];
       if (!items.length) return;
       shown++;
       const col = document.createElement('div');
@@ -240,7 +248,6 @@ const TRUST_GROUPS = [
 
     if (!shown) return;
     sec.hidden = false;
-    if (preview) sec.querySelector('.trust-preview').hidden = false;
   });
 })();
 
@@ -250,18 +257,19 @@ const TRUST_GROUPS = [
 //  GOOGLE_REVIEWS_URL      -> your profile / reviews page
 //  GOOGLE_WRITE_REVIEW_URL -> the "write a review" link (Google Business Profile > Get more reviews)
 //  GOOGLE_RATING / COUNT   -> optional, e.g. 4.9 and 120. Only enter REAL figures.
-// This block links OUT to Google and never copies review text onto the site.
+// This footer strip only links out to Google. The home page's review cards (index.main.html) hold the copied
+// review text, so keep GOOGLE_RATING / GOOGLE_COUNT the same as the figures shown there.
 const GOOGLE_REVIEWS_URL = 'https://www.google.com/maps?cid=15464404039475393364';
 const GOOGLE_WRITE_REVIEW_URL = 'https://search.google.com/local/writereview?placeid=ChIJJRxpkxTFADsRVPMLPIqZnNY';
-const GOOGLE_RATING = '';
-const GOOGLE_COUNT = '';
+const GOOGLE_RATING = '4.6';   // checked on Google, 30 Nov 2026
+const GOOGLE_COUNT = '9';
 
 (function renderGoogleReviews() {
   if (!GOOGLE_REVIEWS_URL) return;
   document.querySelectorAll('.greviews').forEach(sec => {
     const rating = sec.querySelector('.gr-rating');
     if (GOOGLE_RATING) {
-      rating.textContent = '★★★★★  ' + GOOGLE_RATING + (GOOGLE_COUNT ? ' from ' + GOOGLE_COUNT + ' reviews' : '');
+      rating.textContent = '★ ' + GOOGLE_RATING + ' on Google' + (GOOGLE_COUNT ? ' (' + GOOGLE_COUNT + ' reviews)' : '');
     } else rating.textContent = 'See what our patients say';
     const box = sec.querySelector('.gr-actions');
     const read = document.createElement('a');
@@ -277,6 +285,9 @@ const GOOGLE_COUNT = '';
     sec.hidden = false;
   });
 })();
+
+// Home-page Google reviews wall: long reviews clamp with See more; share button uses the Web Share API or copies the link
+(function(){const o=document.querySelector("[data-gw]");if(!o)return;const t=(m)=>{const e=document.createElement("div");e.className="gw-toast";e.setAttribute("role","status");e.textContent=m;document.body.appendChild(e);setTimeout(()=>e.remove(),2200)};o.querySelectorAll(".gw-card").forEach(c=>{const x=c.querySelector("[data-gw-txt]"),b=c.querySelector("[data-gw-more]");if(!x||!b)return;x.classList.add("clamp");if(x.scrollHeight>x.clientHeight+2)b.hidden=!1;b.addEventListener("click",()=>{const p=x.classList.toggle("clamp");b.textContent=p?"See more":"See less";b.setAttribute("aria-expanded",!p)})}),o.addEventListener("click",e=>{const b=e.target.closest("[data-gw-share]");if(!b)return;const u=b.dataset.url;navigator.share?navigator.share({title:"SHEroots Physiotherapy Clinic review",url:u}).catch(()=>{}):navigator.clipboard&&navigator.clipboard.writeText(u).then(()=>t("Link copied"))})})();
 
 // ===== Scroll-story motion (home page only) =====
 (function motion() {
@@ -367,7 +378,7 @@ const GOOGLE_COUNT = '';
 // ===== Treatments (home): two groups, one shown at a time; each card opens its details =====
 (function treatments() {
   const tabs = [...document.querySelectorAll('.ex-tab')];
-  const sets = [...document.querySelectorAll('.ex-set')];
+  const sets = [...document.querySelectorAll('.ex-pane')];
   const dlg = document.getElementById('exDialog');
   if (!tabs.length || !dlg) return;
   const show = g => {
@@ -457,9 +468,9 @@ const GOOGLE_COUNT = '';
   const v = document.querySelector('.hvi-vid'); if (!v) return;
   if (matchMedia('(prefers-reduced-motion: reduce)').matches) { v.pause(); return; }
   // The video file is large: attach it only after the page has loaded (poster shows until then),
-  // and skip it entirely when the visitor has Data Saver on.
+  // and skip it entirely when the visitor has Data Saver on or a slow (2G/3G) connection.
   const conn = navigator.connection;
-  if (conn && conn.saveData) return;
+  if (conn && (conn.saveData || /(^|-)(2g|3g)$/.test(conn.effectiveType || ''))) return;   // poster only on slow links
   let loaded = !v.dataset.src;
   const start = () => { if (!loaded) return; const p = v.play(); if (p && p.catch) p.catch(() => {}); };
   const attach = () => {
@@ -496,6 +507,56 @@ const GOOGLE_COUNT = '';
   const sync = () => { prev.hidden = track.scrollLeft < 8; next.hidden = track.scrollLeft + track.clientWidth >= track.scrollWidth - 8; };
   track.addEventListener('scroll', sync, { passive: true }); addEventListener('resize', sync); sync();
 
+  // Like / comment counts under each post, read from Instagram by the server (/api/ig, refreshed every 20 minutes).
+  // No counts yet (no token, API down, likes hidden on a post) -> that card simply shows no count line.
+  const n = v => v.toLocaleString('en-IN');
+  // With the clinic's account connected, the server also sends the newest posts (newest first): rebuild the
+  // cards from them, reusing the first card as the template. Otherwise the posts written in the page stay.
+  const tpl = track.querySelector('article.ig-card')?.closest('li');
+  const more = track.querySelector('.ig-more')?.closest('li');
+  let shown = '';
+  const build = feed => {
+    const key = feed.map(f => f.code).join();
+    if (!tpl || key === shown) return; shown = key;
+    const items = feed.map((f, i) => {
+      const li = tpl.cloneNode(true);
+      li.querySelectorAll('a[href*="instagram.com/"]').forEach(a => { a.href = f.url; });
+      li.querySelectorAll('[data-share]').forEach(b => { b.dataset.share = f.url; });
+      const media = li.querySelector('.ig-media'); media.setAttribute('aria-label', 'Open Instagram post ' + (i + 1));
+      const img = li.querySelector('img'); img.src = f.img; img.alt = f.alt || ''; img.removeAttribute('srcset');
+      const badge = li.querySelector('.igp-badge'); if (badge) badge.hidden = !f.video;
+      li.querySelector('.ig-stats')?.remove();
+      return li;
+    });
+    track.querySelectorAll('li.igp-post').forEach(li => { if (li !== more) li.remove(); });
+    items.forEach(li => track.insertBefore(li, more || null));
+    track.scrollLeft = 0; sync();
+  };
+  const fill = d => {
+    if (!d || !d.ok || !d.posts) return;
+    if (Array.isArray(d.feed) && d.feed.length) build(d.feed);
+    track.querySelectorAll('article.ig-card').forEach(card => {
+      const m = (card.querySelector('.ig-media') || {}).href?.match(/\/(?:p|reel|tv)\/([\w-]+)/);
+      const p = m && d.posts[m[1]]; if (!p) return;
+      const parts = [];
+      if (typeof p.likes === 'number') parts.push('<b>' + n(p.likes) + (p.likes === 1 ? ' like' : ' likes') + '</b>');
+      if (typeof p.comments === 'number' && p.comments > 0) parts.push(n(p.comments) + (p.comments === 1 ? ' comment' : ' comments'));
+      if (!parts.length) return;
+      let st = card.querySelector('.ig-stats');
+      if (!st) { st = document.createElement('p'); st.className = 'ig-stats'; card.appendChild(st); }
+      st.innerHTML = parts.join('<span aria-hidden="true"> &middot; </span>');
+    });
+  };
+  const load = () => fetch('/api/ig', { cache: 'no-store' }).then(r => r.ok ? r.json() : null).then(fill).catch(() => {});
+  let started = false;
+  const start = () => {
+    if (started) return; started = true; load();
+    setInterval(() => { if (!document.hidden) load(); }, 5 * 60 * 1000);    // keep the counts current while the page is open
+  };
+  if ('IntersectionObserver' in window) {
+    const io = new IntersectionObserver(es => { if (es[0].isIntersecting) { io.disconnect(); start(); } }, { rootMargin: '600px 0px' });
+    io.observe(sec);
+  } else start();
 })();
 
 /* "Join the movement": a normal-height section. When it scrolls into view the pills pop in one after
@@ -1054,6 +1115,13 @@ document.querySelectorAll('[data-stack]').forEach(wrap => {
   lb.querySelector('.gal-x').addEventListener('click', () => lb.close());
   lb.addEventListener('click', e => { if (e.target === lb) lb.close(); });
   lb.addEventListener('close', () => { stop(); if (opener) opener.focus(); });
+  let sx = null, sy = 0;
+  lb.addEventListener('touchstart', e => { const t = e.touches[0]; sx = e.touches.length === 1 && !e.target.closest('video') ? t.clientX : null; sy = t.clientY; }, { passive: true });
+  lb.addEventListener('touchend', e => {
+    if (sx === null) return;
+    const t = e.changedTouches[0], dx = t.clientX - sx, dy = t.clientY - sy; sx = null;
+    if (Math.abs(dx) > 50 && Math.abs(dx) > Math.abs(dy) * 1.5) show(dx < 0 ? i + 1 : i - 1);
+  }, { passive: true });
   lb.addEventListener('keydown', e => {
     if (e.key === 'ArrowLeft') show(i - 1);
     if (e.key === 'ArrowRight') show(i + 1);

@@ -4,4 +4,4 @@ Disallow: /_build/
 Disallow: /reports/
 Disallow: /api/
 
-Sitemap: https://sheroots.gentize.in/sitemap.xml
+Sitemap: https://sherootsphysio.com/sitemap.xml
