@@ -1127,3 +1127,20 @@ document.querySelectorAll('[data-stack]').forEach(wrap => {
     if (e.key === 'ArrowRight') show(i + 1);
   });
 })();
+
+// In-page review form + approved website reviews in the wall
+(function(){const dlg=document.getElementById("rvDlg");if(!dlg||!dlg.showModal)return;const form=document.getElementById("rvForm"),note=document.getElementById("rvNote"),done=document.getElementById("rvDone"),wrap=dlg.querySelector(".rv-form-wrap"),gb=document.getElementById("rvGoogle");let last="";
+document.querySelectorAll("[data-review-open]").forEach(a=>a.addEventListener("click",e=>{e.preventDefault();form.reset();note.textContent="";wrap.hidden=!1;done.hidden=!0;dlg.showModal();form.name.focus()}));
+dlg.addEventListener("click",e=>{if(e.target===dlg||e.target.closest("[data-rv-close]"))dlg.close()});
+gb.addEventListener("click",()=>{try{navigator.clipboard&&navigator.clipboard.writeText(last)}catch(e){}});
+form.addEventListener("submit",e=>{e.preventDefault();const d=Object.fromEntries(new FormData(form));d.name=(d.name||"").trim();d.text=(d.text||"").trim();let m="";
+if(d.name.length<2){m="Please enter your name.";form.name.classList.add("invalid")}else if(!d.rating)m="Please choose a star rating.";else if(d.text.length<10){m="Please write a few words about your visit.";form.text.classList.add("invalid")}
+if(m){note.textContent=m;return}const btn=form.querySelector(".rv-send");btn.disabled=!0;btn.textContent="Sending…";note.textContent="";
+fetch("/api/review",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify(d)}).then(r=>r.json().then(j=>({code:r.status,j}))).catch(()=>({code:0,j:{}})).then(({code,j})=>{btn.disabled=!1;btn.textContent="Submit review";
+if(code===200&&j.ok){last=d.text;document.getElementById("rvWho").textContent=d.name?", "+d.name.split(" ")[0]:"";wrap.hidden=!0;done.hidden=!1;return}
+note.textContent=code===429?"You have sent a few already. Please try again later.":"Sorry, we could not send your review just now. Please try again, or call us on 99406 62500."});
+});form.addEventListener("input",e=>e.target.classList.remove("invalid"));
+const grid=document.querySelector(".gw-grid");if(!grid)return;const mk=(t,c,x)=>{const n=document.createElement(t);if(c)n.className=c;if(x!=null)n.textContent=x;return n},SV="http://www.w3.org/2000/svg",CL=["#8e5a4a","#7a2a64","#2f7d6d","#c2410c","#3b5bdb","#a8326b"];
+const star=()=>{const s=document.createElementNS(SV,"svg");s.setAttribute("viewBox","0 0 20 20");s.setAttribute("aria-hidden","true");const p=document.createElementNS(SV,"path");p.setAttribute("d","M10 1.6l2.47 5.01 5.53.8-4 3.9.94 5.5L10 14.2l-4.94 2.6.94-5.5-4-3.9 5.53-.8L10 1.6Z");s.append(p);return s};
+const mon=d=>{const x=new Date(d+"T00:00");return isNaN(x)?"":x.toLocaleDateString("en-IN",{month:"long",year:"numeric"})};
+fetch("/api/reviews",{cache:"no-store"}).then(r=>r.ok?r.json():null).then(j=>{if(!j||!j.reviews)return;let after=grid.querySelector(".gw-sum");j.reviews.forEach((r,i)=>{const li=mk("li","gw-card gw-site"),a=mk("article"),top=mk("div","gw-top"),av=mk("span","gw-av",(r.name||"?").trim().charAt(0).toUpperCase()),who=mk("div");av.style.background=CL[i%CL.length];av.setAttribute("aria-hidden","true");who.append(mk("h3","",r.name),mk("p","gw-date",mon(r.date)));top.append(av,who);const st=mk("span","gw-stars");st.setAttribute("role","img");st.setAttribute("aria-label","Rated "+r.rating+" out of 5");for(let k=0;k<r.rating;k++)st.append(star());const tx=mk("div","gw-txt");String(r.text).split(/\n+/).forEach(p=>p.trim()&&tx.append(mk("p","",p)));const foot=mk("div","gw-foot");foot.append(mk("span","gw-site-tag","Posted on our website"));tx.classList.add("clamp");const mb=mk("button","gw-more","See more");mb.type="button";mb.hidden=!0;mb.addEventListener("click",()=>{const c=tx.classList.toggle("clamp");mb.textContent=c?"See more":"See less"});a.append(top,st,tx,mb,foot);li.append(a);after.after(li);after=li;if(tx.scrollHeight>tx.clientHeight+2)mb.hidden=!1})}).catch(()=>{})})();

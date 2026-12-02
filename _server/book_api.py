@@ -15,7 +15,10 @@ Routes
   GET  /api/d/<ref>?t=<token>[&do=...]     doctor page for one booking   POST: accept/decline/called/cancel
   GET  /api/s/<ref>?t=<token>              patient status as JSON (used by the website's "Track my request")
   POST /api/track  {ref, phone}             find a booking from another device (reference + phone must match)
-  GET  /api/admin?k=<ADMIN_KEY>            doctor dashboard (all bookings)
+  GET  /api/admin?k=<ADMIN_KEY>            doctor dashboard (all bookings + patient reviews to approve)
+  POST /api/review {name, rating, text}    patient review from the website (saved as 'pending', clinic approves it)
+  GET  /api/reviews                        approved website reviews (JSON, shown in the website's review wall)
+  POST /api/rv {k, id, action}             approve / hide a review from the dashboard
 
 Settings (environment, see /etc/sheroots-book.env)
   BOOK_TO        doctor / clinic email(s), comma-separated
@@ -130,6 +133,9 @@ def init_db():
           confirm_method TEXT, reason TEXT, history TEXT NOT NULL DEFAULT '[]');
         CREATE INDEX IF NOT EXISTS ix_slot ON bookings(date, time, status);
         CREATE INDEX IF NOT EXISTS ix_status ON bookings(status, date);''')
+        c.executescript('''CREATE TABLE IF NOT EXISTS reviews(
+          id INTEGER PRIMARY KEY, created_at TEXT NOT NULL, name TEXT NOT NULL, rating INTEGER NOT NULL,
+          text TEXT NOT NULL, status TEXT NOT NULL DEFAULT 'pending');''')
         cols = {r['name'] for r in c.execute('PRAGMA table_info(bookings)')}
         if 'reminded_at' not in cols: c.execute('ALTER TABLE bookings ADD COLUMN reminded_at TEXT')
 
@@ -676,8 +682,36 @@ def admin_page():
             f'<div class="stat"><b>{len(up) - len(pend)}</b>Upcoming confirmed</div></div></div>'
             f'<div class="card"><h2 style="margin-top:0">Waiting for your answer</h2>{rows(pend)}</div>'
             f'<div class="card"><h2 style="margin-top:0">Upcoming confirmed</h2>{rows([b for b in up if b["status"] == "confirmed"])}</div>'
-            f'<div class="card"><h2 style="margin-top:0">Recent past, declined and cancelled</h2>{rows(recent)}</div>')
+            f'<div class="card"><h2 style="margin-top:0">Recent past, declined and cancelled</h2>{rows(recent)}</div>'
+            + reviews_card())
     return page('Bookings', body, wide=True)
+
+
+def reviews_card():
+    with db() as c: rv = c.execute("SELECT * FROM reviews ORDER BY (status='pending') DESC, id DESC LIMIT 40").fetchall()
+    if not rv: return '<div class="card"><h2 style="margin-top:0">Patient reviews from the website</h2><p class="muted">None yet.</p></div>'
+    def row(r):
+        btn = lambda act, label: (f'<form method="post" action="/api/rv" style="display:inline"><input type="hidden" name="k" value="{esc(ADMIN_KEY)}">'
+                                  f'<input type="hidden" name="id" value="{r["id"]}"><input type="hidden" name="action" value="{act}"><button type="submit">{label}</button></form> ')
+        acts = (btn('approve', 'Approve') if r['status'] != 'approved' else '') + (btn('hide', 'Hide') if r['status'] != 'hidden' else '')
+        return (f'<tr><td>{esc(r["created_at"][:10])}</td><td>{esc(r["name"])}<br>{"&#9733;" * r["rating"]}</td><td>{esc(r["text"])}</td>'
+                f'<td><span class="badge {"confirmed" if r["status"] == "approved" else "pending"}">{esc(r["status"])}</span></td><td>{acts}</td></tr>')
+    return ('<div class="card"><h2 style="margin-top:0">Patient reviews from the website</h2><p class="muted">Approve a review to show it on the website. Hidden ones are never shown.</p>'
+            '<table class="list"><thead><tr><th>Date</th><th>Patient</th><th>Review</th><th>Status</th><th></th></tr></thead><tbody>' + ''.join(row(r) for r in rv) + '</tbody></table></div>')
+
+
+def create_review(d):
+    name = re.sub(r'\s+', ' ', str(d.get('name', ''))).strip()[:60]
+    text = re.sub(r'[ \t]+', ' ', str(d.get('text', ''))).strip()[:1200]
+    try: rating = int(d.get('rating', 0))
+    except (TypeError, ValueError): rating = 0
+    if len(name) < 2: raise ValueError('name')
+    if not 1 <= rating <= 5: raise ValueError('rating')
+    if len(text) < 10: raise ValueError('text')
+    with db() as c: c.execute('INSERT INTO reviews(created_at,name,rating,text) VALUES(?,?,?,?)', (now().isoformat(timespec='seconds'), name, rating, text))
+    inner = (f'<p><b>{esc(name)}</b> left a {rating}-star review on the website:</p><blockquote>{esc(text)}</blockquote>'
+             f'<p><a href="{esc(admin_url())}">Open the dashboard to approve or hide it</a></p>')
+    send_email(TO, f'New website review ({rating} stars) from {name}', inner, f'{name} left a {rating}-star review:\n\n{text}\n\nApprove or hide it: {admin_url()}')
 
 
 # ---------------------------------------------------------------- actions
@@ -847,6 +881,10 @@ class H(BaseHTTPRequestHandler):
                 if not b: return self.send(404, page('Not found', '<div class="card"><h1>Booking not found</h1></div>'), 'text/html')
                 msg = result_msg(role, q.get('m', ''), b)
                 return self.send(200, patient_page(b, msg) if role == 'pt' else doctor_page(b, msg, do=q.get('do', '')), 'text/html')
+            if u.path == '/api/reviews':
+                with db() as c:
+                    rows = c.execute("SELECT name,rating,text,created_at FROM reviews WHERE status='approved' ORDER BY id DESC LIMIT 30").fetchall()
+                return self.send(200, {'ok': True, 'reviews': [{'name': r['name'], 'rating': r['rating'], 'text': r['text'], 'date': r['created_at'][:10]} for r in rows]})
             if u.path == '/api/admin':
                 if not hmac.compare_digest(q.get('k', ''), ADMIN_KEY): return self.send(404, page('Not found', '<div class="card"><h1>Not found</h1></div>'), 'text/html')
                 return self.send(200, admin_page(), 'text/html')
@@ -865,6 +903,7 @@ class H(BaseHTTPRequestHandler):
         # Our own pages send "Referrer-Policy: no-referrer", so browsers post their forms with Origin "null".
         # Allow that only on the doctor/patient pages, which are authorised by the signed token anyway.
         signed_form = origin == 'null' and re.fullmatch(r'/api/(b|d)/SHE-[0-9]{6}-[0-9A-F]{6}', u.path)
+        signed_form = signed_form or (origin == 'null' and u.path == '/api/rv')
         if origin and origin not in ALLOWED_ORIGINS and not signed_form: return self.send(403, {'ok': False, 'error': 'origin'})
         try: data = self.body()
         except Exception: return self.send(400, {'ok': False, 'error': 'bad request'})
@@ -875,6 +914,18 @@ class H(BaseHTTPRequestHandler):
             except ValueError as e: return self.send(422, {'ok': False, 'error': str(e)})
             code, payload = create_booking(d)
             return self.send(code, payload)
+        if u.path == '/api/review':
+            if data.get('website'): return self.send(200, {'ok': True})   # honeypot
+            if not rate_ok('review:' + self.ip(), limit=3, window=3600): return self.send(429, {'ok': False, 'error': 'too_many'})
+            try: create_review(data)
+            except ValueError as e: return self.send(422, {'ok': False, 'error': str(e)})
+            return self.send(200, {'ok': True})
+        if u.path == '/api/rv':
+            if not hmac.compare_digest(str(data.get('k', '')), ADMIN_KEY): return self.send(404, {'ok': False})
+            act = {'approve': 'approved', 'hide': 'hidden'}.get(data.get('action', ''))
+            if not act or not str(data.get('id', '')).isdigit(): return self.send(400, {'ok': False})
+            with db() as c: c.execute('UPDATE reviews SET status=? WHERE id=?', (act, int(data['id'])))
+            return self.redirect(admin_url())
         if u.path == '/api/track':
             if not rate_ok('track:' + self.ip(), limit=10, window=600): return self.send(429, {'ok': False, 'error': 'too_many'})
             ref = str(data.get('ref', '')).strip().upper().replace(' ', '')
